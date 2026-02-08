@@ -1,0 +1,139 @@
+import numpy as np
+import cv2
+import matplotlib.pyplot as plt
+
+# --------------------------------------------------
+# 1. Load image (grayscale for clean theory)
+# --------------------------------------------------
+img = cv2.imread("input.jpg", cv2.IMREAD_GRAYSCALE)
+if img is None:
+    raise FileNotFoundError("input.jpg not found")
+
+img = img.astype(np.float32) / 255.0
+H, W = img.shape
+
+print(f"Image shape: {img.shape}")
+print(f"Image dtype: {img.dtype}")
+print(f"Value range: [{img.min():.3f}, {img.max():.3f}]")
+
+# --------------------------------------------------
+# 2. Create Gaussian kernel
+# --------------------------------------------------
+ksize = 25
+sigma = 8.0
+
+g = cv2.getGaussianKernel(ksize, sigma)
+kernel = g @ g.T
+kernel /= kernel.sum()
+
+print("Gaussian kernel created:")
+print(f"  Size: {kernel.shape}")
+print(f"  Sum: {kernel.sum():.6f}")
+print(f"  Sigma: {sigma}")
+
+# --------------------------------------------------
+# 3. Spatial-domain convolution
+# --------------------------------------------------
+blur_spatial = cv2.filter2D(img, -1, kernel)
+
+# --------------------------------------------------
+# 4. PSF → OTF (correct frequency representation)
+# --------------------------------------------------
+def psf_to_otf(psf, shape):
+    H, W = shape
+    h, w = psf.shape
+    cy, cx = h // 2, w // 2
+
+    otf = np.zeros((H, W), dtype=np.float32)
+
+    otf[:h-cy, :w-cx] = psf[cy:, cx:]
+    otf[:h-cy, W-cx:] = psf[cy:, :cx]
+    otf[H-cy:, :w-cx] = psf[:cy, cx:]
+    otf[H-cy:, W-cx:] = psf[:cy, :cx]
+
+    return np.fft.fft2(otf)
+
+# --------------------------------------------------
+# 5. Frequency-domain filtering
+# --------------------------------------------------
+F_img = np.fft.fft2(img)
+H_kernel = psf_to_otf(kernel, img.shape)
+
+F_blur = F_img * H_kernel
+blur_freq = np.real(np.fft.ifft2(F_blur))
+
+# --------------------------------------------------
+# 6. Quantitative comparison (the proof)
+# --------------------------------------------------
+difference = np.abs(blur_spatial - blur_freq)
+
+max_error = np.max(difference)
+mean_error = np.mean(difference)
+mse = np.mean(difference ** 2)
+psnr = 20 * np.log10(1.0 / np.sqrt(mse)) if mse > 0 else np.inf
+
+print("=" * 60)
+print("COMPARISON RESULTS")
+print("=" * 60)
+print(f"Maximum absolute difference: {max_error:.10e}")
+print(f"Mean absolute difference:    {mean_error:.10e}")
+print(f"Mean squared error (MSE):    {mse:.10e}")
+print(f"Peak SNR (PSNR):             {psnr:.2f} dB")
+print("=" * 60)
+
+# --------------------------------------------------
+# 7. Visualization (THIS is what was missing)
+# --------------------------------------------------
+plt.figure(figsize=(15, 10))
+
+# Original
+plt.subplot(2, 3, 1)
+plt.imshow(img, cmap='gray')
+plt.title("Original Image")
+plt.axis("off")
+
+# Gaussian kernel
+plt.subplot(2, 3, 2)
+plt.imshow(kernel, cmap='hot')
+plt.title("Gaussian Kernel")
+plt.axis("off")
+
+# Spatial blur
+plt.subplot(2, 3, 3)
+plt.imshow(blur_spatial, cmap='gray')
+plt.title("Spatial Convolution")
+# plt.savefig("Spatial_Convolution.png", dpi=300, bbox_inches="tight")
+plt.axis("off")
+
+# Image spectrum
+plt.subplot(2, 3, 4)
+plt.imshow(np.log(1 + np.abs(np.fft.fftshift(F_img))), cmap='gray')
+plt.title("Image Spectrum (FFT)")
+plt.axis("off")
+
+# Kernel spectrum
+plt.subplot(2, 3, 5)
+plt.imshow(np.log(1 + np.abs(np.fft.fftshift(H_kernel))), cmap='gray')
+plt.title("Kernel Spectrum (OTF)")
+plt.axis("off")
+
+# Frequency blur
+plt.subplot(2, 3, 6)
+plt.imshow(blur_freq, cmap='gray')
+plt.title("Frequency-Domain Filtering")
+# plt.savefig("Frequency-Domain.png", dpi=300, bbox_inches="tight")
+plt.axis("off")
+
+plt.tight_layout()
+plt.savefig("spatial_vs_frequency_difference.png", dpi=300, bbox_inches="tight")
+plt.show()
+
+# --------------------------------------------------
+# 8. Difference visualization
+# --------------------------------------------------
+plt.figure(figsize=(5, 4))
+plt.imshow(difference, cmap='hot')
+plt.title(f"Absolute Difference\n(max = {max_error:.2e})")
+plt.axis("off")
+plt.tight_layout()
+plt.show()
